@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 MODELS = HERE / "models"
 RATE, BLOCK = 16000, 1280            # the wake word model expects 80 ms pieces at 16 kHz
 SENTENCE = re.compile(r"(?<=[.!?।])\s+")
-TAG = re.compile(r"<(open|look|click|doubleclick|rightclick|type|press|scroll|switch|close|minimize|maximize|quit)>(.*?)</\1>", re.S)
+TAG = re.compile(r"<(open|look|click|doubleclick|rightclick|type|press|scroll|switch|close|minimize|maximize|quit|languages)>(.*?)</\1>", re.S)
 MISHEARD = re.compile(r"^\W*(?:(?:hey|hay|hi|a)\W+)?(?:java ?script|java|jar\w*|travis|davis|charvis|service)\b", re.I)   # what "hey Jarvis" can sound like
 SPEAKERS = {"ta": 37, "kn": 31, "gu": 27, "mr": 8}   # the clearest men; the Marathi set has only women
 QUIT = re.compile(r"(quit|shut down|goodbye|good bye)( jarvis)?")
@@ -44,7 +44,9 @@ def persona(apps):
     return (
         f"You are Jarvis, a calm, dry-witted British butler of an AI. Address the user as '{CALL_ME}' now and then, not in every line. Never use any other name or title for them, even if you know one. "
         "You speak English, Hindi, Malayalam, Tamil, Telugu, Kannada, Gujarati and Marathi. Your words are spoken aloud: answer in one to three short sentences of plain speech unless asked for more. "
-        "Always answer in the language the user just spoke, which is noted before their words, unless they ask for another. "
+        "Each message notes the language the user just spoke. Answer only in that language, every sentence of it, even if the conversation was in another language a moment ago, "
+        "and never add a greeting, an aside or a repeat in a second language. The one exception is when they ask for a translation or for words in other languages, however they put it, including follow-ups such as 'now in all of them'. "
+        "Then start your reply with <languages></languages> and do it in full, for every language they wanted: each language as its own short sentence, always in its own script (Tamil words in Tamil letters, Gujarati words in Gujarati letters), never spelled out in English or other letters, with no pronunciation notes. Without that tag the other languages are not spoken. "
         "In Hindi, Malayalam, Tamil, Telugu, Kannada, Gujarati and Marathi, write only in that language's own script, including names and "
         "English words, because a voice for that script reads it aloud; write the user's name in that script too. Speak the way people there really talk: warm, "
         "natural and polite, not like a textbook or a translation. Understand slang, regional dialects and mixed English, and match the user's own style. "
@@ -134,7 +136,7 @@ class Brain:
                 continue
             if event is None:
                 self.busy, self.proc = False, None
-                yield "I have lost my connection to Claude."
+                yield "problem", "lost"
                 return
             if event.get("type") == "stream_event":
                 inner = event["event"]
@@ -160,7 +162,7 @@ class Brain:
                     yield held
                 if event.get("is_error") and not spoke:
                     print("   Claude said:", event.get("result") or event.get("subtype"))
-                    yield "I am afraid Claude returned an error. The details are on screen."
+                    yield "problem", "error"
                 return
 
     def _finish_previous(self):
@@ -253,6 +255,7 @@ class Ears:
                                            sess_options=light(4), providers=["CPUExecutionProvider"])
         self.on_language = lambda language: None     # lets his voice get ready
         self.usual = None                            # the language you spoke last time
+        self.other = None                            # (language, words) when it was a close call between two
         self.language, self.indian = "en", None      # the Indian languages load in the background
         if set(CHOSEN["languages"]) - {"en"} and (MODELS / "indic" / "encoder.onnx").exists():
             threading.Thread(target=self.learn, daemon=True).start()
@@ -331,7 +334,7 @@ class Ears:
             if words is None and (enough or quiet == round(QUICK * second)):
                 self.sound = np.concatenate(blocks)
                 if named and loud - name_loud < 4 and loud <= 16 and not self.farewell(complete):
-                    self.language, words = "en", "Hey Jarvis"        # only his name, however it would be spelled
+                    self.language, self.other, words = "en", None, "Hey Jarvis"        # only his name, however it would be spelled
                 else:
                     words = self.understand(self.sound, complete)
                     if named and self.language != "en":      # listen again without the name
@@ -376,14 +379,19 @@ class Ears:
     def understand(self, sound, complete=lambda words: False):
         """Works out the language and the words. English is tried first because it is almost instant."""
         words, sure, fit = self.english(sound)
-        self.language = "en"
+        self.language, self.other = "en", None
         if not self.indian or sure > -0.12 or (sure > -0.6 and ENGLISH.match(without_name(words)) and complete(words)):
             return words
         choices = {"en": (fit, words), **self.indian.hear(sound)}
-        same = {self.usual: 2.0}                     # people mostly stay in one language
-        self.language = max(choices, key=lambda x: choices[x][0] + same.get(x, 0))
-        words = choices[self.language][1]
-        self.language = languages.settle(self.language, words, choices)
+        same = {self.usual: 1.0}                     # a small head start, so switching language still works
+        fits = {x: choices[x][0] + same.get(x, 0) for x in choices}
+        first, *rest = sorted(fits, key=fits.get, reverse=True)
+        words = choices[first][1]
+        self.language = languages.settle(first, words, choices)
+        if rest and fits[first] - fits[rest[0]] < 2.5 and choices[rest[0]][1]:
+            second = languages.settle(rest[0], choices[rest[0]][1], choices)
+            if second != self.language:              # Claude can tell which of the two makes sense
+                self.other = second, choices[rest[0]][1]
         self.on_language(self.language)
         return words
 
@@ -421,7 +429,13 @@ class Voice:
         text = re.sub(r"https?://\S+|[*_#`>|]", "", text).strip()
         if not text:
             return np.zeros(0, np.int16)
-        language = languages.language_of(text, language)
+        parts = languages.pieces(text, language)
+        if len(parts) > 1:                           # several languages in one line: a short breath between voices
+            gap = np.zeros(int(self.rate * 0.12), np.int16)
+            return np.concatenate([x for code, part in parts for x in (self.speak(part, code), gap)])
+        return self.speak(text, languages.language_of(text, language))
+
+    def speak(self, text, language):
         piper = self.voice(language)
         style = self.style(speaker_id=SPEAKERS.get(language)) if piper.config.num_speakers > 1 else None
         chunks = [c.audio_int16_array for c in piper.synthesize(text, style)]
@@ -541,7 +555,7 @@ class Jarvis:
     def unclear(self, question):
         """A few words that are neither a command he knows, a goodbye, nor an ordinary question."""
         plain = re.sub(r"[^a-z' ]", "", question.lower()).strip()
-        return self.ears.language == "en" and len(plain.split()) <= 6 and not self.last and not self.complete(question) and not DONE.fullmatch(plain) and not QUIT.fullmatch(plain) \
+        return self.ears.language == "en" and not self.ears.other and len(plain.split()) <= 6 and not self.last and not self.complete(question) and not DONE.fullmatch(plain) and not QUIT.fullmatch(plain) \
             and not re.match(r"(what|who|when|where|why|how|which|is|are|do|does|did|can|could|tell|explain|yes|no|hello|hi)\b", plain)
 
     def continued(self, question):
@@ -555,7 +569,11 @@ class Jarvis:
         return f"{last} {more}" if self.complete(f"{last} {more}") else question
 
     def answer(self, question):
-        spoken = self.ears.language
+        spoken, other = self.ears.language, self.ears.other
+        if other and other[0] != "en" and not self.complete(question):
+            words = languages.drop_name(other[1], self.ears.named)
+            if languages.understand(words, other[0]):        # the runner-up is a command he knows, so it was that
+                spoken, question, self.ears.language, self.ears.other = other[0], words, other[0], None
         if spoken != "en":
             return self.answer_indian(question, spoken)
         self.hands.current = None                    # each request starts with whatever is in front
@@ -591,9 +609,6 @@ class Jarvis:
             except OSError as error:
                 print("   Windows said:", error)
                 return self.say("I am afraid Windows would not open that.")
-        if self.done:
-            question = f"(You have just done this: {'; '.join(self.done)}.) {question}"
-            self.done = []
         return self.work(question)
 
     def answer_indian(self, question, language):
@@ -617,27 +632,68 @@ class Jarvis:
             except (Cannot, OSError) as problem:
                 print("   Problem:", problem)
                 return self.tell("sorry", "")
-        done, self.done = "; ".join(self.done), []
-        return self.work(f"[Spoken in {languages.NAMES[language]}. Answer in {languages.NAMES[language]}.]" + (f" (You have just done this: {done}.)" if done else "") + f" {question}")
+        return self.work(question)
 
-    def work(self, message):
-        """Lets Claude answer, act, look at the result and carry on until the job is done."""
+    def work(self, question):
+        """Lets Claude answer, act, look at the result and carry on until the job is done.
+        Every sentence is checked before it is spoken: he answers only in the language you used."""
+        ears, name = self.ears, lambda: languages.NAMES[self.ears.language]
+        other, ears.other = ears.other, None
+        anything = bool(languages.OTHER_LANGUAGE.search(question))       # "how do you say this in Tamil?"
+        rule = f"[Spoken in {name()}. Answer only in {name()}.]"
+        message = f"{rule} {question}"
+        if other:
+            message = (f"[Speech recognition can't tell which language this was. In {name()}: \"{question}\". In {languages.NAMES[other[0]]}: \"{other[1]}\". "
+                       "Work out which one makes sense and answer only in that language, without mentioning the doubt.]")
+        if self.done:
+            message = f"(You have just done this: {'; '.join(self.done)}.) {message}"
+            self.done = []
         for _ in range(MAX_STEPS):
             self.screen.send(state="think", log="Asking Claude")
             actions = []
-            for part in self.brain.ask(message):
-                if isinstance(part, tuple) and part[0] == "quit":
-                    self.leaving = True
-                elif isinstance(part, tuple):
-                    actions.append(part)
-                elif not (self.say(part) if part else not self.ears.called()):
-                    return False
+            spoke = False
+            for again in (False, True):
+                strayed = []
+                for part in self.brain.ask(message):
+                    if isinstance(part, tuple) and part[0] == "problem":
+                        self.tell(part[1], {"lost": "I have lost my connection to Claude.", "error": "I am afraid Claude returned an error. The details are on screen."}[part[1]])
+                    elif isinstance(part, tuple) and part[0] == "quit":
+                        self.leaving = True
+                    elif isinstance(part, tuple) and part[0] == "languages":
+                        anything = True              # you asked for other languages, so nothing is held back
+                        for each in CHOSEN["languages"]:
+                            self.voice.prepare(each)
+                    elif isinstance(part, tuple):
+                        if not again:                # the second time is only for saying it properly
+                            actions.append(part)
+                    elif not part:
+                        if ears.called():
+                            return False
+                    else:
+                        used = languages.language_of(part, ears.language)
+                        if other and used == other[0]:       # Claude chose the runner-up
+                            ears.language = ears.usual = used
+                        other = None
+                        if used != ears.language and not anything and re.search(r"\w", part):
+                            print(f"   (held back, not {name()}): {part}")
+                            strayed.append(part)
+                        elif not self.say(part):
+                            return False
+                        else:
+                            spoke = True
+                rule = f"[Spoken in {name()}. Answer only in {name()}.]"
+                if not strayed:
+                    break
+                message = f"[This was not in {name()}, so it was not spoken: \"{' '.join(strayed)}\". Say just that again, only in {name()} and its own script, without tags.]"
+            if strayed and not spoke:                # twice in the wrong language: better an apology than that
+                self.tell("sorry", "I am sorry, I could not manage that.")
             if not actions:
                 return True
             message = self.carry_out(actions)
             if message in (True, False):
                 return message
-        return self.say(f"That is taking more steps than I expected, {CALL_ME}, so I have stopped.")
+            message = f"{rule} {message}"
+        return self.tell("long", f"That is taking more steps than I expected, {CALL_ME}, so I have stopped.")
 
     def carry_out(self, actions):
         """Does Claude's actions in order. Returns what Claude should see next, True when finished, or False if interrupted."""

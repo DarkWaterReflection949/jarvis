@@ -11,6 +11,16 @@ user.MessageBoxW.argtypes = [w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT]
 kernel.CreateMutexW.restype, kernel.CreateMutexW.argtypes = w.HANDLE, [w.LPVOID, w.BOOL, w.LPCWSTR]
 
 
+def note(what):
+    """Keeps a short diary of starts and stops in last-run.txt. Nothing you say is ever written there."""
+    try:
+        file = HERE / "last-run.txt"
+        old = file.read_text(encoding="utf-8").splitlines()[-60:] if file.exists() else []
+        file.write_text("\n".join([*old, f"{time.strftime('%d %b %H:%M:%S')}  {what}"]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def windowless():
     return sys.stdout is None
 
@@ -37,6 +47,7 @@ def already_running():
     global lock
     lock = kernel.CreateMutexW(None, False, "Local\\JarvisAssistant")
     if ctypes.get_last_error() != 183:
+        note("started")
         return False
     window = dashboard()
     if window:
@@ -85,10 +96,17 @@ def watch(quit_now):
             time.sleep(0.2)
             window = dashboard()
         if not window:
+            note("stopped: his window never appeared")
             tell("Jarvis could not open his window, so he has stopped.")
             return quit_now()
         checks = 0
-        while user.IsWindow(window):
+        while True:
+            if not user.IsWindow(window):            # closed, or did the browser swap it for a new one?
+                time.sleep(1)
+                window, checks = dashboard(), 0
+                if not window:
+                    break
+                note("his window was replaced, carrying on")
             if checks in (0, 1, 3, 6, 12, 25):       # the browser sets its own icon while loading, so ours goes on again
                 try:
                     own_window(window)
@@ -96,6 +114,7 @@ def watch(quit_now):
                     pass                             # only the taskbar icon would look different
             checks += 1
             time.sleep(0.7)
+        note("stopped: his window was closed")
         quit_now()
     threading.Thread(target=run, daemon=True).start()
 
@@ -110,11 +129,14 @@ def run(main):
     """Runs the program and shows any crash instead of vanishing silently."""
     try:
         main()
+        note("stopped: you said goodbye")
     except SystemExit as stop:
         if stop.code:
+            note(f"stopped: {stop.code}")
             tell(str(stop.code))
     except Exception:
         details = traceback.format_exc()
+        note("stopped: something went wrong, see last-error.txt")
         (HERE / "last-error.txt").write_text(details, encoding="utf-8")
         tell("Something went wrong and Jarvis had to stop.\n\n" + details.strip().splitlines()[-1] + "\n\nThe details are in last-error.txt in the Jarvis folder.")
     close_dashboard()
