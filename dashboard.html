@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<link rel="icon" href="/jarvis.ico">
+<style>
+  :root {
+    --bg: #02060c; --ink: #dcf5ff; --dim: #7fa9bd; --line: rgba(110, 205, 255, .24);
+    --glow: #59cfff; --amber: #ffb454; --px: 0; --py: 0;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    min-height: 100vh; background: radial-gradient(circle at 50% 45%, #0a2540 0, var(--bg) 66%);
+    color: var(--ink); font: 400 15px/1.4 Bahnschrift, "Segoe UI", sans-serif; overflow-x: hidden;
+  }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .hud {
+    position: relative; min-height: 100vh; padding: 24px 40px 20px; display: grid; gap: 10px 24px;
+    grid-template: auto minmax(0, 1fr) auto auto / minmax(210px, 280px) minmax(0, 1fr) minmax(210px, 280px);
+    grid-template-areas: "time head sys" "left orb right" "cap cap cap" "ctl ctl ctl";
+  }
+  .time { grid-area: time; }
+  #clock { font-size: 44px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 0 22px rgba(89, 207, 255, .6); }
+  #date { color: var(--dim); margin-top: 6px; }
+  .head { grid-area: head; text-align: center; }
+  .head h1 { font-size: 22px; font-weight: 400; letter-spacing: .42em; text-indent: .42em; text-shadow: 0 0 18px var(--glow); }
+  .head p { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .sys { grid-area: sys; text-align: right; color: var(--dim); }
+  .sys b { display: block; color: var(--ink); font-weight: 400; font-size: 20px; }
+  #orb { grid-area: orb; min-height: 250px; }
+
+  /* Side panels lean inwards, like the inside of a helmet */
+  .side { display: flex; flex-direction: column; justify-content: center; gap: 16px; perspective: 900px; }
+  .left { grid-area: left; } .right { grid-area: right; }
+  .panel {
+    position: relative; padding: 11px 15px 12px; border: 1px solid var(--line);
+    background: linear-gradient(115deg, rgba(60, 160, 215, .15), rgba(20, 70, 110, .04) 70%);
+    transform: rotateY(calc(var(--tilt) + var(--px) * 5deg)) rotateX(calc(var(--py) * -4deg));
+  }
+  .left .panel { --tilt: 17deg; transform-origin: 0 50%; }
+  .right .panel { --tilt: -17deg; transform-origin: 100% 50%; }
+  .panel::before, .panel::after { content: ""; position: absolute; width: 13px; height: 13px; border: 2px solid var(--glow); }
+  .panel::before { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
+  .panel::after { right: -2px; bottom: -2px; border-left: 0; border-top: 0; }
+  h2 { font-size: 14px; font-weight: 400; color: var(--glow); margin-bottom: 5px; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 14px; padding: 3px 0; }
+  li span:last-child { color: var(--dim); white-space: nowrap; }
+  li.soon span:last-child { color: var(--amber); }
+  .bar { height: 3px; background: var(--line); margin: 1px 0 5px; }
+  .bar i { display: block; height: 100%; background: var(--glow); box-shadow: 0 0 10px var(--glow); }
+  .gauges { display: flex; justify-content: space-between; text-align: center; font-size: 13px; color: var(--dim); }
+  .gauges svg { display: block; width: 62px; height: 62px; margin: 0 auto 2px; overflow: visible; }
+  .gauges circle { fill: none; stroke: var(--line); stroke-width: 3; }
+  .gauges .v { stroke: var(--glow); stroke-width: 4; transform: rotate(-90deg); transform-origin: center; filter: drop-shadow(0 0 4px var(--glow)); }
+  .gauges .o { stroke-dasharray: 2 5; stroke-width: 2; }
+  .gauges text { fill: var(--ink); font-size: 16px; text-anchor: middle; }
+  #scope { display: block; width: 100%; height: 46px; }
+  #opened { height: 84px; overflow: hidden; }
+  #opened div { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+  #opened div:first-child { color: var(--ink); }
+  #log { height: 84px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; font-size: 14px; color: var(--dim); }
+  #log div:last-child { color: var(--ink); }
+
+  .cap { grid-area: cap; text-align: center; min-height: 82px; }
+  #who { color: var(--dim); font-size: 14px; }
+  #said { font-size: 24px; font-weight: 300; line-height: 1.3; max-width: 34em; margin: 2px auto 0; text-wrap: balance; text-shadow: 0 0 20px rgba(89, 207, 255, .45); }
+  .ctl { grid-area: ctl; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; transition: opacity .5s; }
+  button {
+    font: inherit; font-size: 14px; color: var(--dim); background: rgba(8, 26, 42, .7);
+    border: 1px solid var(--line); border-radius: 2px; padding: 7px 14px; cursor: pointer;
+  }
+  button:disabled { opacity: .4; cursor: default; }
+  button:hover:enabled { color: var(--ink); border-color: var(--glow); }
+  button:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+  button[aria-pressed="true"] { color: var(--bg); background: var(--glow); border-color: var(--glow); }
+  /* In full screen the buttons fade until the mouse moves */
+  .quiet .ctl:not(:focus-within) { opacity: 0; }
+  .quiet { cursor: none; }
+
+  .booting .panel, .booting .time, .booting .head, .booting .sys { animation: arrive .7s both; }
+  .booting .head { animation-delay: .5s; }
+  .booting .time, .booting .sys { animation-delay: 1.3s; }
+  .booting .panel:nth-child(1) { animation-delay: 1.6s; }
+  .booting .panel:nth-child(2) { animation-delay: 1.85s; }
+  .booting .panel:nth-child(3) { animation-delay: 2.1s; }
+  @keyframes arrive { 0% { opacity: 0; clip-path: inset(48% 0); } 35% { opacity: .9; } 50% { opacity: .25; } 100% { opacity: 1; clip-path: inset(-10px); } }
+
+  @media (max-height: 740px) and (min-width: 861px) {
+    .hud { padding-top: 16px; padding-bottom: 12px; }
+    .extra { display: none; }
+    .cap { min-height: 74px; } #said { font-size: 21px; }
+  }
+  @media (max-width: 860px) {
+    .hud { padding: 20px; grid-template: none / minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "head head" "time sys" "orb orb" "cap cap" "ctl ctl" "left right"; }
+    #orb { min-height: 380px; }
+    .side { justify-content: flex-start; }
+    .left .panel, .right .panel { --tilt: 0deg; }
+    #clock { font-size: 34px; } #said { font-size: 20px; }
+    .gauges svg { width: 48px; height: 48px; }
+  }
+  @media (max-width: 560px) {
+    .hud { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "time" "orb" "cap" "ctl" "left" "right"; }
+    .sys { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<main class="hud">
+  <div class="time"><div id="clock"></div><div id="date"></div></div>
+  <div class="head"><h1>JARVIS</h1><p id="link">Connecting</p></div>
+  <div class="sys"><b id="mode"></b><span id="hint"></span></div>
+
+  <div class="side left">
+    <section class="panel"><h2>Try saying</h2><ul>
+      <li><span>"Open YouTube and Gmail"</span></li>
+      <li><span>"Close YouTube"</span></li>
+      <li><span>"Click Settings"</span></li>
+    </ul></section>
+    <section class="panel"><h2>This session</h2><ul>
+      <li><span>Requests</span><span id="asked">0</span></li>
+      <li><span>Commands that opened things</span><span id="count">0</span></li>
+    </ul></section>
+    <section class="panel extra"><h2>Voice signal</h2><canvas id="scope" aria-hidden="true"></canvas></section>
+  </div>
+  <div id="orb"></div>
+  <div class="side right">
+    <section class="panel"><h2>Laptop</h2><div class="gauges" id="gauges"></div></section>
+    <section class="panel"><h2>Just opened</h2><div id="opened"></div></section>
+    <section class="panel extra"><h2>Activity</h2><div id="log"></div></section>
+  </div>
+
+  <div class="cap"><div id="who"></div><div id="said"></div></div>
+  <div class="ctl">
+    <button id="talk">Talk without saying his name</button>
+    <button id="full">Full screen</button>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2, BOOT_MS = 3400;
+// rgb = colour, spin = ring speed, core = brightness
+const STATES = {
+  wake:   { rgb: [89, 207, 255],  spin: .6,  core: .5,  mode: 'Waking up', hint: 'Loading his voice' },
+  idle:   { rgb: [89, 207, 255],  spin: .4,  core: .65, mode: 'Standing by', hint: 'Say "hey Jarvis"' },
+  listen: { rgb: [110, 240, 220], spin: .8,  core: .85, mode: 'Listening', hint: 'Go ahead' },
+  think:  { rgb: [255, 176, 76],  spin: 2.8, core: .8,  mode: 'Thinking', hint: 'Asking Claude' },
+  speak:  { rgb: [89, 207, 255],  spin: 1.1, core: 1,   mode: 'Speaking', hint: 'Say "hey Jarvis" to interrupt' },
+  off:    { rgb: [96, 122, 138],  spin: .05, core: .15, mode: 'Offline', hint: 'Start Jarvis to reconnect' }
+};
+let target = STATES.wake, now = { ...target, rgb: [...target.rgb] };
+let bootAt = -1e9, shockAt = -1e9, voice = 0, level = 0, voiceAt = 0;
+
+function log(line) {
+  const d = document.createElement('div'); d.textContent = line; $('log').append(d);
+  while ($('log').children.length > 4) $('log').firstChild.remove();
+}
+function setState(name) {
+  if (target === STATES[name]) return;
+  target = STATES[name]; shockAt = performance.now();
+  $('mode').textContent = target.mode; $('hint').textContent = target.hint;
+  $('talk').disabled = name !== 'idle';
+}
+function gauges(stats) {
+  $('gauges').innerHTML = Object.entries(stats).filter(([, v]) => v !== null).map(([n, v]) =>
+    `<div><svg viewBox="0 0 62 62" aria-hidden="true"><circle class="o" cx="31" cy="31" r="30"/><circle cx="31" cy="31" r="24"/>
+     <circle class="v" cx="31" cy="31" r="24" pathLength="100" stroke-dasharray="${+v} 100"/><text x="31" y="36.5">${+v}</text></svg>${n} %</div>`).join('');
+}
+function hear(news) {
+  if (news.state) setState(news.state);
+  if ('who' in news) $('who').textContent = news.who;
+  if ('text' in news) $('said').textContent = news.text;
+  if ('level' in news) { voice = news.level; voiceAt = performance.now(); }
+  if (news.log) log(news.log);
+  if (news.stats) gauges(news.stats);
+  if ('asked' in news) $('asked').textContent = news.asked;
+  if ('count' in news) $('count').textContent = news.count;
+  if (news.opened) $('opened').replaceChildren(...(news.opened.length ? news.opened : ['Nothing yet']).map(n => {
+    const d = document.createElement('div'); d.textContent = n; d.title = n; return d;
+  }));
+}
+$('mode').textContent = target.mode; $('hint').textContent = target.hint; $('talk').disabled = true;
+const live = new EventSource('/live');
+live.onopen = () => { $('link').textContent = 'Online'; };
+live.onmessage = e => hear(JSON.parse(e.data));
+live.onerror = () => { $('link').textContent = 'Not connected'; hear({ state: 'off', who: '', text: '', level: 0 }); };
+$('talk').onclick = () => fetch('/talk', { method: 'POST', headers: { 'X-Jarvis': '1' } });
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+
+function tick() {
+  const d = new Date();
+  $('clock').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  $('date').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+}
+tick(); setInterval(tick, 1000);
+
+// Mouse position leans the whole display
+let mx = 0, my = 0, tx = 0, ty = 0, quietTimer;
+const wake = () => {
+  document.body.classList.remove('quiet'); clearTimeout(quietTimer);
+  if (document.fullscreenElement) quietTimer = setTimeout(() => document.body.classList.add('quiet'), 2500);
+};
+addEventListener('pointermove', e => { if (!still) { tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1; } wake(); });
+document.addEventListener('fullscreenchange', wake);
+
+const cv = $('c'), g = cv.getContext('2d'), sc = $('scope'), sg = sc.getContext('2d'), hex = document.createElement('canvas');
+let W, H;
+function size() {
+  const r = Math.min(devicePixelRatio || 1, 1);
+  W = innerWidth; H = innerHeight; cv.width = W * r; cv.height = H * r; g.setTransform(r, 0, 0, r, 0, 0);
+  sc.width = 500; sc.height = 92;
+  // Honeycomb backdrop, drawn once and reused
+  hex.width = W + 80; hex.height = H + 80;
+  const h = hex.getContext('2d'), s = 26, w = s * Math.sqrt(3);
+  h.strokeStyle = 'rgba(89,207,255,.075)'; h.beginPath();
+  for (let row = 0, y = 0; y < hex.height + s; row++, y += s * 1.5)
+    for (let x = row % 2 ? w / 2 : 0; x < hex.width + w; x += w)
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 6 + i * Math.PI / 3; h[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * s, y + Math.sin(a) * s); }
+  h.stroke();
+}
+size(); addEventListener('resize', size);
+
+const dust = Array.from({ length: 70 }, () => [Math.random(), Math.random(), .3 + Math.random()]);
+// r = radius, n = pieces, fill = how much of each piece is drawn, w = thickness, a = opacity, v = speed, z = depth
+const RINGS = [
+  { r: .40, n: 3,  fill: .7,  w: 2,   a: .7,  v: -1.6, z: 6 },
+  { r: .44, n: 36, fill: .5,  w: 4,   a: .35, v: .5,   z: 6 },
+  { r: .80, n: 4,  fill: .62, w: 7,   a: .5,  v: .8,   z: 14 },
+  { r: .84, n: 2,  fill: .8,  w: 1.5, a: .9,  v: -.6,  z: 14 },
+  { r: .885, n: 60, fill: .6, w: 5,   a: .28, v: .25,  z: 18 },
+  { r: .925, n: 5, fill: .3,  w: 3,   a: .95, v: -1.1, z: 18, amber: 1 },
+  { r: .96, n: 1,  fill: 1,   w: 1,   a: .35, v: 0,    z: 22 }
+];
+const noise = (a, t) => (Math.sin(a * 6 + t * 5) * .5 + Math.sin(a * 11 - t * 8) * .3 + Math.sin(a * 17 + t * 12) * .2);
+const ease = v => { v = Math.max(0, Math.min(1, v)); return 1 - Math.pow(1 - v, 3); };
+let phase = 0, last = 0, leaning = '';
+
+function draw(ms) {
+  const dt = still ? 0 : Math.min(Math.max(ms - last, 0) / 1000, .15); last = ms;
+  const k = still ? 1 : 1 - Math.exp(-dt * 5);
+  for (const p of ['spin', 'core']) now[p] += (target[p] - now[p]) * k;
+  now.rgb = now.rgb.map((v, i) => v + (target.rgb[i] - v) * k);
+  mx += (tx - mx) * k; my += (ty - my) * k;
+  const lean = mx.toFixed(2) + ' ' + my.toFixed(2);
+  if (lean !== leaning) {
+    leaning = lean;
+    const root = document.documentElement.style; root.setProperty('--px', mx.toFixed(2)); root.setProperty('--py', my.toFixed(2));
+  }
+  phase += dt * now.spin;
+  const t = still ? 1 : ms / 1000, b = (ms - bootAt) / BOOT_MS;
+  const box = $('orb').getBoundingClientRect(), R = Math.min(box.width * .8, box.height) * .49;
+  const X = box.left + box.width / 2, Y = box.top + box.height / 2;
+  const col = a => `rgba(${now.rgb.map(Math.round)},${a})`, amber = a => `rgba(255,180,84,${a})`;
+  // Voice level: rises and falls like speech
+  if (ms - voiceAt > 400) voice = 0;
+  level += (Math.max(voice, .05) - level) * (1 - Math.exp(-dt * 16));
+  const at = z => [X + mx * z, Y + my * z];
+  const line = (r, a, e, w, style, z) => { const [x, y] = at(z); g.beginPath(); g.arc(x, y, r, a, e); g.lineWidth = w; g.strokeStyle = style; g.stroke(); };
+
+  g.clearRect(0, 0, W, H);
+  g.drawImage(hex, -40 - mx * 12, -40 - my * 12);
+  g.globalCompositeOperation = 'lighter';
+  for (const [dx, dy, s] of dust) {
+    const x = (dx * W + t * 9 * s - mx * 30 * s) % W, y = (((dy * H - t * 6 * s) % H) + H) % H;
+    g.fillStyle = col(.32 * s); g.fillRect(x, y, s * 1.8, s * 1.8);
+  }
+
+  // Leader lines from the orb to each panel, with a pulse travelling along
+  if (innerWidth > 860) document.querySelectorAll('.panel').forEach((p, i) => {
+    const q = p.getBoundingClientRect(); if (!q.width) return;
+    const grow = ease(b * 3 - 1.8); if (!grow) return;
+    const left = q.left < X, sx = left ? q.right : q.left, sy = q.top + 20;
+    const ang = Math.atan2((sy - Y) * .75, sx - X), ex = X + Math.cos(ang) * R * 1.31, ey = Y + Math.sin(ang) * R * 1.31;
+    const bend = sx + (left ? 1 : -1) * Math.min(34, Math.abs(ex - sx) * .4);
+    g.beginPath(); g.moveTo(sx, sy); g.lineTo(bend, sy); g.lineTo(bend + (ex - bend) * grow, sy + (ey - sy) * grow);
+    g.lineWidth = 1; g.strokeStyle = col(.4); g.stroke();
+    const u = 1 - (t * .45 * (1 + now.spin * .3) + i * .37) % 1;
+    g.fillStyle = col(.95); g.beginPath(); g.arc(bend + (ex - bend) * u, sy + (ey - sy) * u, 2.4, 0, TAU); g.fill();
+    g.beginPath(); g.arc(ex, ey, 3.5, 0, TAU); g.strokeStyle = col(.8); g.stroke();
+  });
+
+  // Halo
+  const on = ease(b * 3), [x0, y0] = at(0);
+  let f = g.createRadialGradient(x0, y0, 0, x0, y0, R * 1.35);
+  f.addColorStop(0, col(.38 * now.core * on)); f.addColorStop(.5, col(.12 * now.core * on)); f.addColorStop(1, col(0));
+  g.fillStyle = f; g.fillRect(x0 - R * 1.4, y0 - R * 1.4, R * 2.8, R * 2.8);
+
+  // Radar sweep
+  if (g.createConicGradient && on === 1) {
+    f = g.createConicGradient(phase * 1.3, x0, y0);
+    f.addColorStop(0, col(0)); f.addColorStop(.82, col(0)); f.addColorStop(1, col(.24));
+    g.fillStyle = f; g.beginPath(); g.arc(x0, y0, R * .78, 0, TAU); g.fill();
+  }
+
+  // Wireframe globe
+  const ge = ease(b * 2.6 - .5), S = R * .6 * ge * (1 + level * .03), yaw = phase * .5 + mx * .6, tilt = .38 + my * .3;
+  const spot = (la, lo) => {
+    const c = Math.cos(la), px = c * Math.cos(lo + yaw), pz = c * Math.sin(lo + yaw), py = Math.sin(la);
+    return [x0 + px * S, y0 + (py * Math.cos(tilt) - pz * Math.sin(tilt)) * S, pz * Math.cos(tilt) + py * Math.sin(tilt)];
+  };
+  if (ge) {
+    const curve = fn => {
+      for (const front of [0, 1]) {
+        g.beginPath(); let pen = 0;
+        for (let i = 0; i <= 48; i++) { const [px, py, d] = fn(i / 48); if ((d >= 0) == front) { g[pen ? 'lineTo' : 'moveTo'](px, py); pen = 1; } else pen = 0; }
+        g.lineWidth = 1; g.strokeStyle = col(front ? .36 : .1); g.stroke();
+      }
+    };
+    for (let i = 1; i < 6; i++) curve(u => spot(-Math.PI / 2 + i * Math.PI / 6, u * TAU));
+    for (let i = 0; i < 9; i++) curve(u => spot((u - .5) * Math.PI, i * TAU / 9));
+    for (let i = 0; i < 26; i++) {
+      const [px, py, d] = spot(Math.asin(Math.sin(i * 12.9)), i * 2.4); if (d < 0) continue;
+      const s = 2 + 1.5 * Math.max(0, Math.sin(t * 3 + i)); g.fillStyle = i % 6 ? col(.9) : amber(.95); g.fillRect(px - s / 2, py - s / 2, s, s);
+    }
+  }
+
+  // Arc reactor core
+  const [xc, yc] = at(-6), hot = now.core * on * (.94 + .06 * Math.sin(t * 9)) , cr = R * .15 * (1 + level * .22);
+  f = g.createRadialGradient(xc, yc, 0, xc, yc, R * .34);
+  f.addColorStop(0, `rgba(255,255,255,${hot})`); f.addColorStop(.3, col(.75 * hot)); f.addColorStop(1, col(0));
+  g.fillStyle = f; g.beginPath(); g.arc(xc, yc, R * .34, 0, TAU); g.fill();
+  line(cr, 0, TAU, 2.5, `rgba(255,255,255,${.8 * hot})`, -6);
+  for (let i = 0; i < 10; i++) {
+    const lit = b * 14 - 1 > i ? 1 : 0; if (!lit) continue;
+    const a = i * TAU / 10 - phase * .3, pulse = target === STATES.think ? .35 + .65 * Math.max(0, Math.sin(t * 9 - i * TAU / 10)) : .8;
+    line(R * .27, a + .09, a + TAU / 10 - .09, R * .075, col(.62 * pulse), -6);
+    line(R * .315, a + .09, a + TAU / 10 - .09, 1.5, `rgba(255,255,255,${.75 * pulse})`, -6);
+  }
+
+  // Main rings open outwards one by one on startup
+  RINGS.forEach((q, i) => {
+    const o = ease(b * 3 - .5 - i * .18); if (!o) return;
+    const step = TAU / q.n;
+    for (let j = 0; j < q.n; j++) {
+      const a = phase * q.v + j * step + (1 - o) * 3;
+      line(R * q.r * (.6 + .4 * o), a, a + step * q.fill * o, q.w, q.amber ? amber(q.a * o) : col(q.a * o), q.z);
+    }
+  });
+
+  // Voice bars and wave
+  const ve = ease(b * 3 - 1.3);
+  if (ve) {
+    const [x, y] = at(10);
+    g.beginPath();
+    for (let i = 0; i < 144; i++) {
+      const a = i / 144 * TAU, h = R * (.008 + Math.abs(noise(a, t * 1.3)) * level * .13) * ve, r = R * .7;
+      g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.lineTo(x + Math.cos(a) * (r + h), y + Math.sin(a) * (r + h));
+    }
+    g.lineWidth = Math.max(1.5, R * .012); g.strokeStyle = col(.75 * ve); g.stroke();
+    g.beginPath();
+    for (let i = 0; i <= 200; i++) { const a = i / 200 * TAU, r = R * (.665 + noise(a, t) * level * .045); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+    g.closePath(); g.lineWidth = 7; g.strokeStyle = col(.15 * ve); g.stroke(); g.lineWidth = 1.5; g.strokeStyle = col(.95 * ve); g.stroke();
+  }
+
+  // Degree dial
+  const de = ease(b * 3 - 1.7);
+  if (de) {
+    const [x, y] = at(26); g.font = '11px Bahnschrift, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i < 120; i++) {
+      const a = i / 120 * TAU + phase * .1, c = Math.cos(a), s = Math.sin(a), big = i % 10 === 0, r = R * (big ? 1.03 : 1);
+      g.beginPath(); g.moveTo(x + c * R * .975, y + s * R * .975); g.lineTo(x + c * r, y + s * r);
+      g.lineWidth = big ? 2 : 1; g.strokeStyle = col((big ? .9 : .4) * de); g.stroke();
+    }
+    // Large side brackets, swinging gently
+    for (const side of [0, Math.PI]) {
+      const sw = Math.sin(t * .5 + side) * .16;
+      line(R * 1.16, side - .5 + sw, side + .5 + sw, 2, col(.6 * de), 34);
+      line(R * 1.2, side - .3 - sw, side + .12 - sw, 8, col(.24 * de), 38);
+      line(R * 1.27, side - .22 + sw * 2, side + .3 + sw * 2, 1, col(.5 * de), 42);
+      line(R * 1.27, side + .34 + sw * 2, side + .4 + sw * 2, 4, amber(.9 * de), 42);
+      const [lx, ly] = at(34);
+      for (let i = -2; i <= 2; i++) { const a = side + i * .2; g.fillStyle = col(.7 * de); g.fillText(((Math.round(phase * 20) + i * 15 + (side ? 180 : 0)) % 360 + 360) % 360, lx + Math.cos(a) * R * 1.095, ly + Math.sin(a) * R * 1.095); }
+    }
+  }
+
+  // Ripple whenever the mode changes
+  const sh = (ms - shockAt) / 900;
+  if (!still && sh > 0 && sh < 1) line(R * (.3 + ease(sh) * 1.2), 0, TAU, 5 * (1 - sh) + .5, col(.7 * (1 - sh)), 0);
+  g.globalCompositeOperation = 'source-over';
+
+  // Small voice trace in the left panel
+  sg.clearRect(0, 0, 500, 92); sg.beginPath();
+  for (let x = 0; x <= 500; x += 4) sg.lineTo(x, 46 + noise(x / 38, t * 1.6) * Math.sin(x / 500 * Math.PI) * 44 * level);
+  sg.lineWidth = 3; sg.strokeStyle = col(.95); sg.stroke();
+  // Fewer frames when nothing is happening; none at all while the window is hidden
+  const busy = level > .08 || ms - shockAt < 900 || b < 1.2;
+  setTimeout(() => requestAnimationFrame(draw), still ? 1000 : busy ? 24 : target === STATES.think ? 40 : 110);
+}
+
+if (!still) { document.body.classList.add('booting'); bootAt = performance.now(); setTimeout(() => document.body.classList.remove('booting'), 3200); }
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

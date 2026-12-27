@@ -23,6 +23,18 @@ He can open and close apps and websites, click, type, search the web and hold a 
 
 `README.txt` in the zip has more detail, including things to say and how to remove him.
 
+## The code
+
+| File | What it does |
+|---|---|
+| `jarvis.py` | The main program: listening, thinking, speaking |
+| `languages.py` | The seven Indian languages |
+| `opener.py` | Opens apps, websites and folders |
+| `hands.py` | Clicks, types, scrolls and closes windows |
+| `screen.py`, `dashboard.html` | The glowing dashboard |
+| `app.py` | Makes him behave like a normal Windows app |
+| `setup.py`, `settings.py` | Setup, and each person's own choices |
+
 ## Before you use him
 
 - He can click and type on your laptop. He asks before risky clicks such as Send or Delete, but keep an eye on him.

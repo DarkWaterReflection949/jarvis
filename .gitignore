@@ -1,0 +1,8 @@
+# Made on each person's own laptop
+.venv/
+models/
+brain/
+__pycache__/
+settings.json
+last-error.txt
+Jarvis.lnk
